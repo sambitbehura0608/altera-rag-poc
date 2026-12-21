@@ -1,12 +1,16 @@
+from datetime import datetime
 from fastapi import FastAPI
 from pydantic import BaseModel
+from pyspark.sql import SparkSession
 from databricks.vector_search.client import VectorSearchClient
 from databricks_langchain import ChatDatabricks
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import StrOutputParser
 
-# 1. Initialize FastAPI app
+# 1. Initialize FastAPI app & Spark session
 app = FastAPI(title="Altera RAG API", version="1.0.0")
+spark = SparkSession.builder.getOrCreate()
+FEEDBACK_TABLE = "altera_poc.datasheet_rag.rag_feedback"  # <-- replace with your exact Streamlit table name
 
 # 2. Connect to Vector Search Index & LLM (same config as your notebook)
 vsc = VectorSearchClient(disable_notice=True)
@@ -55,9 +59,14 @@ def ask_altera_bot(question: str) -> dict:
         "sources": [{"chunk_id": row[0], "section": row[1]} for row in rows],
     }
 
-# 4. Define the JSON request schema
+# 4. Define the JSON request schemas
 class QuestionRequest(BaseModel):
     question: str
+
+class FeedbackRequest(BaseModel):
+    question: str
+    answer: str
+    vote: str  # "up" or "down"
 
 # 5. GET endpoint: read-only health check
 @app.get("/health")
@@ -69,15 +78,23 @@ def health_check():
 def ask_endpoint(payload: QuestionRequest):
     return ask_altera_bot(payload.question)
 
-
-class FeedbackRequest(BaseModel):
-    question: str
-    answer: str
-    vote: str  # "up" or "down"
-
+# 7. POST endpoint: saves thumbs up/down feedback to Delta table
 @app.post("/api/feedback")
 def submit_feedback(payload: FeedbackRequest):
-    # Right now we print/log it; in production this writes to a Delta table
-    print(f"[FEEDBACK] vote={payload.vote} | q={payload.question}")
-    return {"status": "recorded", "vote": payload.vote}
+    try:
+        row = [(
+            payload.question,
+            payload.answer,
+            payload.vote,
+            datetime.utcnow().isoformat(),
+        )]
+        columns = ["question", "answer", "vote", "timestamp"]
 
+        df = spark.createDataFrame(row, columns)
+        df.write.mode("append").saveAsTable(FEEDBACK_TABLE)
+
+        print(f"[FEEDBACK SAVED] table={FEEDBACK_TABLE} | vote={payload.vote} | q={payload.question}")
+        return {"status": "saved", "table": FEEDBACK_TABLE, "vote": payload.vote}
+    except Exception as e:
+        print(f"[FEEDBACK ERROR] {e}")
+        return {"status": "error", "detail": str(e)}
