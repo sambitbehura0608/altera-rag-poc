@@ -1,32 +1,54 @@
 import gradio as gr
 import requests
 
-# The URL where your FastAPI backend is running
-API_URL = "http://localhost:8000/api/ask"
+API_BASE = "http://localhost:8000"
 
 def chat_with_altera(question: str):
     if not question.strip():
-        return "Please enter a question.", ""
+        return "Please enter a question.", "", ""
 
     try:
-        # Send a POST request with JSON body to your FastAPI endpoint
-        response = requests.post(API_URL, json={"question": question}, timeout=60)
+        response = requests.post(
+            f"{API_BASE}/api/ask",
+            json={"question": question},
+            timeout=60,
+        )
         response.raise_for_status()
         data = response.json()
 
         answer = data.get("answer", "No answer returned.")
         sources = data.get("sources", [])
 
-        # Format the sources nicely as text
+        # Fix blank section names cleanly
         sources_text = "\n".join(
-            [f"- **{s.get('section', 'Unknown')}** (`{s.get('chunk_id', '')}`)" for s in sources]
+            [
+                f"- **{s.get('section') or 'General'}** (`{s.get('chunk_id', '')}`)"
+                for s in sources
+            ]
         )
-        return answer, sources_text
+        return answer, sources_text, ""
 
     except requests.exceptions.RequestException as e:
-        return f"Error calling FastAPI backend: {e}", ""
+        return f"Error calling FastAPI backend: {e}", "", ""
 
-# Build the visual UI (The Face)
+
+def send_feedback(vote: str, question: str, answer: str):
+    if not question.strip() or not answer.strip():
+        return "Ask a question first before giving feedback."
+
+    try:
+        response = requests.post(
+            f"{API_BASE}/api/feedback",
+            json={"question": question, "answer": answer, "vote": vote},
+            timeout=10,
+        )
+        response.raise_for_status()
+        emoji = "👍" if vote == "up" else "👎"
+        return f"Feedback saved ({emoji}). Thank you!"
+    except requests.exceptions.RequestException as e:
+        return f"Could not save feedback: {e}"
+
+
 with gr.Blocks(title="Altera Agilex 5 RAG Assistant") as demo:
     gr.Markdown("# Altera Agilex 5 Datasheet Assistant (Gradio + FastAPI)")
     gr.Markdown("Ask a technical question. Gradio sends it via `POST /api/ask` to FastAPI.")
@@ -41,10 +63,28 @@ with gr.Blocks(title="Altera Agilex 5 RAG Assistant") as demo:
     answer_output = gr.Markdown(label="Answer")
     sources_output = gr.Markdown(label="Sources & Citations")
 
+    with gr.Row():
+        thumbs_up = gr.Button("👍 Helpful")
+        thumbs_down = gr.Button("👎 Not helpful")
+
+    feedback_status = gr.Markdown("")
+
     submit_btn.click(
         fn=chat_with_altera,
         inputs=question_input,
-        outputs=[answer_output, sources_output],
+        outputs=[answer_output, sources_output, feedback_status],
+    )
+
+    thumbs_up.click(
+        fn=lambda q, a: send_feedback("up", q, a),
+        inputs=[question_input, answer_output],
+        outputs=feedback_status,
+    )
+
+    thumbs_down.click(
+        fn=lambda q, a: send_feedback("down", q, a),
+        inputs=[question_input, answer_output],
+        outputs=feedback_status,
     )
 
 if __name__ == "__main__":
