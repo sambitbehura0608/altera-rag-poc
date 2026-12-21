@@ -49,7 +49,7 @@ def ask_rag(question: str):
     res = index.similarity_search(
         query_text=question,
         columns=["chunk_id", "section_title", "content"],
-        num_results=3,
+        num_results=6,
         query_type="HYBRID"
     )
     rows = res.get("result", {}).get("data_array", [])
