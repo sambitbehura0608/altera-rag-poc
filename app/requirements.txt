@@ -1,3 +1,8 @@
-streamlit
+fastapi
+uvicorn
+gradio
+requests
 databricks-vectorsearch
-databricks-sdk
+databricks-langchain
+langchain-core
+pyspark
