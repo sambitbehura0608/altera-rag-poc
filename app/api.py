@@ -68,3 +68,16 @@ def health_check():
 @app.post("/api/ask")
 def ask_endpoint(payload: QuestionRequest):
     return ask_altera_bot(payload.question)
+
+
+class FeedbackRequest(BaseModel):
+    question: str
+    answer: str
+    vote: str  # "up" or "down"
+
+@app.post("/api/feedback")
+def submit_feedback(payload: FeedbackRequest):
+    # Right now we print/log it; in production this writes to a Delta table
+    print(f"[FEEDBACK] vote={payload.vote} | q={payload.question}")
+    return {"status": "recorded", "vote": payload.vote}
+
